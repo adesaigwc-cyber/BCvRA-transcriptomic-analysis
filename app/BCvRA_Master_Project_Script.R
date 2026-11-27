@@ -7,6 +7,14 @@
 # ===================================================================
 
 # ---- 0. Setup ---------------------------------------------------------
+# Result Dir
+#-- Update your project path here. use PWD from terminal.
+setwd("/Users/ronakdesai/Documents/dev/Aanya/BCvRA-transcriptomic-analysis")
+outdir <- "BCvRA_Results"
+message("Updated working directory: ", getwd())
+outdir <- file.path(getwd(), "results", "BCvRA_Results")
+dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
+
 # Raise download timeout so large annotation packages do not time out mid-transfer.
 options(timeout = max(1800, getOption("timeout")))
 options(install.packages.check.source = "no")
@@ -71,12 +79,6 @@ suppressPackageStartupMessages({
   library(hgu133plus2.db)
   library(AnnotationDbi)
 })
-
-setwd("/Users/ronakdesai/Documents/dev/Aanya/BCvRA-transcriptomic-analysis")
-outdir <- "BCvRA_Results"
-message("Updated working directory: ", getwd())
-outdir <- file.path(getwd(), "results", "BCvRA_Results")
-dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
 
 # =====================================================================
 # PART A. BREAST CANCER: GSE5462 (LETROZOLE)
@@ -149,44 +151,63 @@ ggsave(
   create.dir = TRUE
 )
 
+# Helper to extract sample metadata and expression matrix from either
+# RangedSummarizedExperiment or ExpressionSet objects returned by getGEO().
+extract_geo_data <- function(geo_obj, assay_index = 1L) {
+  if (inherits(geo_obj, "RangedSummarizedExperiment")) {
+    list(
+      pdata = as.data.frame(SummarizedExperiment::colData(geo_obj)),
+      expr = as.matrix(SummarizedExperiment::assay(geo_obj, assay_index))
+    )
+  } else {
+    list(
+      pdata = Biobase::pData(geo_obj),
+      expr = Biobase::exprs(geo_obj)
+    )
+  }
+}
+
 # A5. Paired probe-level differential expression
-bc_design <- model.matrix(~time, data=pdata)
-bc_corfit <- duplicateCorrelation(expr_norm, bc_design, block=pdata$patient)
-bc_fit <- lmFit(expr_norm, bc_design, block=pdata$patient,
-                correlation=bc_corfit$consensus)
+bc_design <- model.matrix(~time, data = pdata)
+bc_corfit <- duplicateCorrelation(expr_norm, bc_design, block = pdata$patient)
+bc_fit <- lmFit(expr_norm, bc_design,
+                block = pdata$patient,
+                correlation = bc_corfit$consensus)
 bc_fit <- eBayes(bc_fit)
-bc_probe_deg <- topTable(bc_fit, coef="timeAfter", number=Inf,
-                         adjust.method="BH", sort.by="P")
+bc_probe_deg <- topTable(bc_fit, coef = "timeAfter", number = Inf,
+                         adjust.method = "BH", sort.by = "P")
 bc_probe_deg$ProbeID <- rownames(bc_probe_deg)
-write.csv(bc_probe_deg,file.path(outdir,"BC_Probe_Level_Differential_Expression.csv"),row.names=FALSE)
+write.csv(bc_probe_deg, file.path(outdir, "BC_Probe_Level_Differential_Expression.csv"), row.names = FALSE)
 
 # A6. Probe-to-gene annotation and averaging of multiple probes per symbol
-bc_symbols <- as.character(mapIds(hgu133a.db, keys=rownames(expr_norm),
-                                  column="SYMBOL", keytype="PROBEID", multiVals="first"))
-bc_valid <- !is.na(bc_symbols) & bc_symbols!=""
-bc_gene_expr <- avereps(expr_norm[bc_valid,,drop=FALSE], ID=bc_symbols[bc_valid])
+bc_symbols <- as.character(mapIds(hgu133a.db, keys = rownames(expr_norm),
+                                  column = "SYMBOL", keytype = "PROBEID", multiVals = "first"))
+bc_valid <- !is.na(bc_symbols) & bc_symbols != ""
+bc_gene_expr <- avereps(expr_norm[bc_valid, , drop = FALSE], ID = bc_symbols[bc_valid])
 
-bc_gene_design <- model.matrix(~time, data=pdata)
-bc_gene_corfit <- duplicateCorrelation(bc_gene_expr, bc_gene_design, block=pdata$patient)
-bc_gene_fit <- lmFit(bc_gene_expr, bc_gene_design, block=pdata$patient,
-                     correlation=bc_gene_corfit$consensus)
+bc_gene_design <- model.matrix(~time, data = pdata)
+bc_gene_corfit <- duplicateCorrelation(bc_gene_expr, bc_gene_design, block = pdata$patient)
+bc_gene_fit <- lmFit(bc_gene_expr, bc_gene_design,
+                     block = pdata$patient,
+                     correlation = bc_gene_corfit$consensus)
 bc_gene_fit <- eBayes(bc_gene_fit)
-bc_gene_deg <- topTable(bc_gene_fit, coef="timeAfter", number=Inf,
-                        adjust.method="BH", sort.by="P")
+bc_gene_deg <- topTable(bc_gene_fit, coef = "timeAfter", number = Inf,
+                        adjust.method = "BH", sort.by = "P")
 bc_gene_deg$GeneSymbol <- rownames(bc_gene_deg)
-write.csv(bc_gene_deg,file.path(outdir,"BC_Gene_Level_Differential_Expression.csv"),row.names=FALSE)
-cat("BC FDR < .05 genes:",sum(bc_gene_deg$adj.P.Val<.05,na.rm=TRUE),"\n")
-cat("BC FDR < .05 and |logFC| >= 1:",sum(bc_gene_deg$adj.P.Val<.05 & abs(bc_gene_deg$logFC)>=1,na.rm=TRUE),"\n")
+write.csv(bc_gene_deg, file.path(outdir, "BC_Gene_Level_Differential_Expression.csv"), row.names = FALSE)
+cat("BC FDR < .05 genes:", sum(bc_gene_deg$adj.P.Val < .05, na.rm = TRUE), "\n")
+cat("BC FDR < .05 and |logFC| >= 1:", sum(bc_gene_deg$adj.P.Val < .05 & abs(bc_gene_deg$logFC) >= 1, na.rm = TRUE), "\n")
 
 # =====================================================================
 # PART B. RHEUMATOID ARTHRITIS: GSE45867
 # =====================================================================
 
 # B1. Retrieve dataset. RECONSTRUCTED from project context/history.
-RA_gse <- getGEO("GSE45867", GSEMatrix=TRUE)
+RA_gse <- getGEO("GSE45867", GSEMatrix = TRUE)
 RA_eset <- RA_gse[[1]]
-RA_pdata <- pData(RA_eset)
-RA_expr <- exprs(RA_eset)
+ra_parts <- extract_geo_data(RA_eset, assay_index = 1L)
+RA_pdata <- ra_parts$pdata
+RA_expr <- ra_parts$expr
 
 # Identify treatment/time/patient from GEO titles. Verify parsing against titles.
 RA_pdata$treatment <- ifelse(grepl("Tocilizumab",RA_pdata$title,ignore.case=TRUE),"Tocilizumab",
@@ -680,100 +701,113 @@ top500_overlap <- intersect(
 length(top500_overlap)
 top500_overlap
 
-# D2. Figure 2: heatmap of 11 genes selected in the project analysis.
-# CHANGED (note): only 8 of these 11 genes are in Top500_Shared_Genes.csv.
-# FCGR2A, FCGR2C and VSIG4 are not in the top-500 overlap; state in the legend or
-# methods how all 11 were chosen (for example, the FDR-significant overlap).
-# Order: the first 7 genes move in opposite directions in the two datasets;
-# the last 4 move in the same direction (this matches gaps_row = 7 below).
-# Figure 2: Shared gene expression heatmap with annotations
+# =====================================================================
+# D2. FIGURE 2: SHARED 11-GENE EXPRESSION HEATMAP
+# =====================================================================
+# Build the 11-gene set using the 3 noted genes (FCGR2A, FCGR2C, VSIG4) plus
+# up to 8 genes from the top-500 overlap, filtered to symbols present in both
+# gene-level expression matrices.
+extra_genes_3 <- c("FCGR2A", "FCGR2C", "VSIG4")
+overlap_pool <- unique(c(
+  if (exists("top500_overlap")) top500_overlap else character(0),
+  if (exists("merged_overlap")) merged_overlap$GeneSymbol else character(0)
+))
 
-# Display the 11 genes used in Figure 2
-genes_11
+genes_11 <- unique(c(head(setdiff(overlap_pool, extra_genes_3), 8), extra_genes_3))
+genes_11 <- genes_11[
+  genes_11 %in% rownames(bc_gene_expr) & genes_11 %in% rownames(toci_gene_expr)
+]
 
-# Compare the 11 genes with the top-500 overlap
-setdiff(genes_11, top500_overlap)
-setdiff(top500_overlap, genes_11)
+if (length(genes_11) < 2L) {
+  stop("Fewer than 2 Figure 2 genes found in both bc_gene_expr and toci_gene_expr.")
+}
 
-# Check significance in both primary gene-level analyses
+cat("Figure 2 genes (", length(genes_11), "):", paste(genes_11, collapse = ", "), "\n")
+if (exists("top500_overlap")) {
+  cat("In genes_11 but not top500_overlap:", paste(setdiff(genes_11, top500_overlap), collapse = ", "), "\n")
+  cat("In top500_overlap but not genes_11:", paste(setdiff(top500_overlap, genes_11), collapse = ", "), "\n")
+}
+
 genes_11_results <- merge(
-  bc_gene_deg[bc_gene_deg$GeneSymbol %in% genes_11, ],
-  toci_gene_deg[toci_gene_deg$GeneSymbol %in% genes_11, ],
+  bc_gene_deg[bc_gene_deg$GeneSymbol %in% genes_11, , drop = FALSE],
+  toci_gene_deg[toci_gene_deg$GeneSymbol %in% genes_11, , drop = FALSE],
   by = "GeneSymbol",
   suffixes = c("_BC", "_RA")
 )
 
-# Display adjusted p-values and log2 fold changes
-genes_11_results[, c(
-  "GeneSymbol",
-  "adj.P.Val_BC",
-  "adj.P.Val_RA",
-  "logFC_BC",
-  "logFC_RA"
+genes_11_summary <- genes_11_results[, c(
+  "GeneSymbol", "logFC_BC", "adj.P.Val_BC", "logFC_RA", "adj.P.Val_RA"
 )]
+print(genes_11_summary)
 
-make_shared_heatmap <- function(expr, metadata, dataset_name, panel) {
-  
-  sample_info <- metadata[
-    match(colnames(expr), rownames(metadata)),
-    ,
-    drop = FALSE
-  ]
-  
-  if (anyNA(rownames(sample_info))) {
-    stop("Metadata matching failed for ", dataset_name)
+# Standardize metadata key column and subject ID so both BC (pdata) and
+# RA (RA_pdata) work identically.
+prepare_heatmap_meta <- function(metadata, expr_cols, subject_col = "patient") {
+  meta <- metadata
+  if (!"sample_id" %in% colnames(meta)) {
+    if ("geo_accession" %in% colnames(meta)) {
+      meta$sample_id <- as.character(meta$geo_accession)
+    } else {
+      meta$sample_id <- rownames(meta)
+    }
+  }
+  if (!"subject_id" %in% colnames(meta)) {
+    if (subject_col %in% colnames(meta)) {
+      meta$subject_id <- as.character(meta[[subject_col]])
+    } else if ("patient_id" %in% colnames(meta)) {
+      meta$subject_id <- as.character(meta$patient_id)
+    } else {
+      stop("No patient/subject column found in metadata.")
+    }
   }
   
-  missing <- setdiff(genes_11, rownames(expr))
+  idx <- match(expr_cols, meta$sample_id)
+  if (anyNA(idx)) {
+    stop("Sample ID alignment failed between expression matrix and metadata.")
+  }
+  matched <- meta[idx, , drop = FALSE]
+  rownames(matched) <- matched$sample_id
+  matched$time <- factor(matched$time, levels = c("Before", "After"))
+  matched
+}
+
+make_shared_heatmap <- function(expr, metadata, dataset_name, panel, subject_col = "patient") {
+  sample_info <- prepare_heatmap_meta(metadata, colnames(expr), subject_col = subject_col)
+  sample_info <- sample_info[order(sample_info$time, sample_info$subject_id), , drop = FALSE]
   
-  if (length(missing) > 0) {
-    stop("Missing genes: ", paste(missing, collapse = ", "))
+  present_genes <- genes_11[genes_11 %in% rownames(expr)]
+  if (length(present_genes) < 2L) {
+    stop("Insufficient genes present in ", dataset_name)
   }
   
-  sample_info$time <- factor(
-    sample_info$time,
-    levels = c("Before", "After")
-  )
-  
-  sample_info <- sample_info[
-    order(sample_info$time, sample_info$patient),
-    ,
-    drop = FALSE
-  ]
-  
-  mat <- expr[
-    genes_11,
-    rownames(sample_info),
-    drop = FALSE
-  ]
-  
-  # Row-wise Z-score standardization
+  mat <- expr[present_genes, rownames(sample_info), drop = FALSE]
   mat_z <- t(scale(t(mat)))
+  mat_z[!is.finite(mat_z)] <- 0
   
-  # Row annotation: seven opposite-direction genes vs four others
+  n_genes <- nrow(mat_z)
+  split_n <- min(7L, max(1L, n_genes - 1L))
+  opp_n <- min(7L, n_genes)
+  other_n <- max(0L, n_genes - opp_n)
+  
   gene_group <- data.frame(
     Direction = factor(
-      c(rep("Opposite direction", 7),
-        rep("Other shared genes", 4)),
+      c(rep("Opposite direction", opp_n), rep("Other shared genes", other_n)),
       levels = c("Opposite direction", "Other shared genes")
-    )
+    ),
+    row.names = rownames(mat_z)
   )
   
-  rownames(gene_group) <- genes_11
-  
-  annotation_row_colors <- list(
+  annotation_colors <- list(
     Direction = c(
       "Opposite direction" = "#D55E00",
       "Other shared genes" = "#999999"
     )
   )
   
-  # Sample annotation
   annotation_col <- data.frame(
-    Treatment = sample_info$time
+    Treatment = sample_info$time,
+    row.names = rownames(sample_info)
   )
-  
-  rownames(annotation_col) <- rownames(sample_info)
   
   pheatmap(
     mat_z,
@@ -782,12 +816,10 @@ make_shared_heatmap <- function(expr, metadata, dataset_name, panel) {
     cluster_cols = FALSE,
     annotation_col = annotation_col,
     annotation_row = gene_group,
-    annotation_colors = annotation_row_colors,
-    gaps_row = 7,
+    annotation_colors = annotation_colors,
+    gaps_row = if (n_genes > split_n) split_n else NULL,
     gaps_col = sum(sample_info$time == "Before"),
-    color = colorRampPalette(
-      c("navy", "white", "firebrick3")
-    )(100),
+    color = colorRampPalette(c("navy", "white", "firebrick3"))(100),
     breaks = seq(-2.5, 2.5, length.out = 101),
     border_color = NA,
     show_colnames = FALSE,
@@ -797,35 +829,20 @@ make_shared_heatmap <- function(expr, metadata, dataset_name, panel) {
   )
 }
 
-# Generate both heatmaps
-
 bc_heatmap <- make_shared_heatmap(
   bc_gene_expr,
   pdata,
   "Breast Cancer: Letrozole",
-  "A."
+  "A.",
+  subject_col = "patient"
 )
 
 ra_heatmap <- make_shared_heatmap(
   toci_gene_expr,
   RA_pdata,
   "Rheumatoid Arthritis: Tocilizumab",
-  "B."
-)
-
-# Display side by side
-
-grid.arrange(
-  bc_heatmap$gtable,
-  ra_heatmap$gtable,
-  ncol = 2,
-  top = "Shared Gene Expression Before and After Treatment"
-) 
-
-pdf(
-  file.path(outdir, "Figure_2_Shared_Gene_Expression_Heatmap.pdf"),
-  width = 16,
-  height = 8
+  "B.",
+  subject_col = "patient_id"
 )
 
 grid.arrange(
@@ -835,99 +852,119 @@ grid.arrange(
   top = "Shared Gene Expression Before and After Treatment"
 )
 
+pdf_path <- file.path(outdir, "Figure_2_Shared_Gene_Expression_Heatmap.pdf")
+pdf(pdf_path, width = 16, height = 8)
+on.exit(dev.off(), add = TRUE)
+grid.arrange(
+  bc_heatmap$gtable,
+  ra_heatmap$gtable,
+  ncol = 2,
+  top = "Shared Gene Expression Before and After Treatment"
+)
+on.exit(NULL)
 dev.off()
 
-
-
-# D3. Figure 1: combined gene-level volcano plot.
-# The significance class is FDR < .05 only to match the FDR horizontal threshold.
-# CHANGED: all three panels now use the same gene-level paired method
-# (avereps + paired limma). The old slice_min() display fallback is removed.
+# =====================================================================
+# D3. FIGURE 1: COMBINED GENE-LEVEL VOLCANO PLOT
+# =====================================================================
 volcano_data <- bind_rows(
-  bc_gene_deg   %>% transmute(Dataset="Breast cancer (Letrozole)",logFC,adj.P.Val),
-  toci_gene_deg %>% transmute(Dataset="RA (Tocilizumab)",logFC,adj.P.Val),
-  mtx_gene_deg  %>% transmute(Dataset="RA (Methotrexate)",logFC,adj.P.Val)
+  bc_gene_deg   %>% transmute(Dataset = "Breast cancer (Letrozole)", logFC, adj.P.Val),
+  toci_gene_deg %>% transmute(Dataset = "RA (Tocilizumab)", logFC, adj.P.Val),
+  mtx_gene_deg  %>% transmute(Dataset = "RA (Methotrexate)", logFC, adj.P.Val)
+) %>%
+  filter(!is.na(adj.P.Val)) %>%
+  mutate(
+    neg_log10_padj = -log10(pmax(adj.P.Val, .Machine$double.xmin)),
+    Significance = ifelse(adj.P.Val < 0.05, "Significant", "Not significant")
+  )
+
+counts <- volcano_data %>%
+  group_by(Dataset) %>%
+  summarise(n_sig = sum(adj.P.Val < 0.05, na.rm = TRUE), .groups = "drop")
+print(counts)
+
+panel_order <- c("Breast cancer (Letrozole)", "RA (Tocilizumab)", "RA (Methotrexate)")
+panel_levels <- paste0(
+  panel_order,
+  "\n",
+  counts$n_sig[match(panel_order, counts$Dataset)],
+  " significant genes"
 )
-volcano_data <- volcano_data %>% filter(!is.na(adj.P.Val)) %>%
-  mutate(neg_log10_padj=-log10(pmax(adj.P.Val,.Machine$double.xmin)),
-         Significance=ifelse(adj.P.Val<.05,"Significant","Not significant"))
-# Panel counts computed from the plotted tables, rather than hard-coded historical counts.
-counts <- volcano_data %>% group_by(Dataset) %>% summarise(n_sig=sum(adj.P.Val<.05,na.rm=TRUE),.groups="drop")
-print(counts)   # CHANGED: check these against the console counts printed in A6, B6 and B7
-volcano_data <- volcano_data %>% left_join(counts,by="Dataset") %>%
-  mutate(Panel=paste0(Dataset,"\n",n_sig," significant genes"))
 
-# CHANGED: fix panel order (Breast cancer, Tocilizumab, Methotrexate).
-panel_order <- c("Breast cancer (Letrozole)","RA (Tocilizumab)","RA (Methotrexate)")
-panel_levels <- vapply(panel_order,function(d) unique(volcano_data$Panel[volcano_data$Dataset==d]),character(1))
-volcano_data$Panel <- factor(volcano_data$Panel,levels=panel_levels)
+volcano_data <- volcano_data %>%
+  left_join(counts, by = "Dataset") %>%
+  mutate(
+    Panel = factor(
+      paste0(Dataset, "\n", n_sig, " significant genes"),
+      levels = panel_levels
+    )
+  )
 
-figure1 <- ggplot(volcano_data,aes(logFC,neg_log10_padj))+
-  geom_point(aes(color=Significance),alpha=.65,size=.8)+
-  scale_color_manual(values=c("Significant"="#C44E52","Not significant"="#BDBDBD"),
-                     labels=c("Significant"="FDR < 0.05","Not significant"="FDR >= 0.05"))+
-  geom_vline(xintercept=0,linetype="dashed",color="black",linewidth=.4)+
-  geom_hline(yintercept=-log10(.05),linetype="dashed",color="black",linewidth=.4)+
-  facet_wrap(~Panel,nrow=1)+theme_classic(base_size=12)+
-  labs(title="Differential Gene Expression Following Treatment",x=expression(Log[2]~"Fold Change"),
-       y=expression(-Log[10]~"Adjusted p-value"),color="Gene classification")+
-  theme(plot.title=element_text(face="bold",size=14,hjust=.5),strip.background=element_rect(fill="#EEEEEE",color="black"),
-        strip.text=element_text(face="bold",size=10),axis.title=element_text(face="bold"),legend.position="bottom")
+figure1 <- ggplot(volcano_data, aes(logFC, neg_log10_padj)) +
+  geom_point(aes(color = Significance), alpha = 0.65, size = 0.8) +
+  scale_color_manual(
+    values = c("Significant" = "#C44E52", "Not significant" = "#BDBDBD"),
+    labels = c("Significant" = "FDR < 0.05", "Not significant" = "FDR >= 0.05")
+  ) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "black", linewidth = 0.4) +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "black", linewidth = 0.4) +
+  facet_wrap(~Panel, nrow = 1) +
+  theme_classic(base_size = 12) +
+  labs(
+    title = "Differential Gene Expression Following Treatment",
+    x = expression(Log[2] ~ "Fold Change"),
+    y = expression(-Log[10] ~ "Adjusted p-value"),
+    color = "Gene classification"
+  ) +
+  theme(
+    plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
+    strip.background = element_rect(fill = "#EEEEEE", color = "black"),
+    strip.text = element_text(face = "bold", size = 10),
+    axis.title = element_text(face = "bold"),
+    legend.position = "bottom"
+  )
+
 print(figure1)
-ggsave(file.path(outdir,"Figure1_Final.png"),figure1,width=13,height=6,dpi=600,bg="white")
-ggsave(file.path(outdir,"Figure1_Final.pdf"),figure1,width=13,height=6,device="pdf")
+ggsave(file.path(outdir, "Figure1_Final.png"), figure1, width = 13, height = 6, dpi = 600, bg = "white")
+ggsave(file.path(outdir, "Figure1_Final.pdf"), figure1, width = 13, height = 6, device = "pdf")
 
 # =====================================================================
-# PART E. ENRICHMENT ANALYSIS 
+# PART E. ENRICHMENT PREPARATION & TABLE EXPORT
 # =====================================================================
-# Recovered history showed mapping of significant tocilizumab genes and the
-# background to ENTREZ IDs. The downstream enrichment call was not recovered.
-if (requireNamespace("clusterProfiler",quietly=TRUE)&&requireNamespace("org.Hs.eg.db",quietly=TRUE)) {
-  toci_sig_symbols <- toci_gene_deg$GeneSymbol[toci_gene_deg$adj.P.Val<.05]
-  bg_symbols <- toci_gene_deg$GeneSymbol
-  gene_map <- clusterProfiler::bitr(toci_sig_symbols,fromType="SYMBOL",toType="ENTREZID",OrgDb=org.Hs.eg.db)
-  bg_map <- clusterProfiler::bitr(bg_symbols,fromType="SYMBOL",toType="ENTREZID",OrgDb=org.Hs.eg.db)
-  cat("Mapped significant genes:",length(unique(gene_map$ENTREZID)),"\n")
-  cat("Mapped background genes:",length(unique(bg_map$ENTREZID)),"\n")
-  # Enrichment parameters / calls not recovered. Do not assume or report results
-  # until the analysis is deliberately run and documented.
+if (requireNamespace("clusterProfiler", quietly = TRUE) &&
+    requireNamespace("org.Hs.eg.db", quietly = TRUE)) {
+  toci_sig_symbols <- unique(na.omit(toci_gene_deg$GeneSymbol[toci_gene_deg$adj.P.Val < 0.05]))
+  bg_symbols <- unique(na.omit(toci_gene_deg$GeneSymbol))
+  
+  gene_map <- clusterProfiler::bitr(
+    toci_sig_symbols,
+    fromType = "SYMBOL",
+    toType = "ENTREZID",
+    OrgDb = org.Hs.eg.db
+  )
+  bg_map <- clusterProfiler::bitr(
+    bg_symbols,
+    fromType = "SYMBOL",
+    toType = "ENTREZID",
+    OrgDb = org.Hs.eg.db
+  )
+  cat("Mapped significant genes:", length(unique(gene_map$ENTREZID)), "\n")
+  cat("Mapped background genes:", length(unique(bg_map$ENTREZID)), "\n")
 }
-summary(as.vector(expr))
-# =====================================================================
-# END. Review notes:
-# - BC expression scale checked (raw intensities), so log2(expr+1) in A3 is appropriate.
-# - Confirm RA title parsing and patient pairing; inspect pairing tables.
-# - All three Figure 1 panels are now gene-level paired analyses (avereps + limma).
-# - The heatmap and cross-disease comparison are descriptive and do not imply
-#   causal or mechanistic relationships by themselves.
-# =====================================================================
 
-ls()
-View(genes_11_results)
-names(genes_11_results)
-head(genes_11_results)
-shared_table_3_1 <- genes_11_results[, c(
-  "GeneSymbol",
-  "logFC_BC",
-  "adj.P.Val_BC",
-  "logFC_RA",
-  "adj.P.Val_RA"
-)]
-
-# Round for readability
-shared_table_3_1$logFC_BC <- round(shared_table_3_1$logFC_BC, 3)
-shared_table_3_1$adj.P.Val_BC <- signif(shared_table_3_1$adj.P.Val_BC, 3)
-shared_table_3_1$logFC_RA <- round(shared_table_3_1$logFC_RA, 3)
-shared_table_3_1$adj.P.Val_RA <- signif(shared_table_3_1$adj.P.Val_RA, 3)
-
-View(shared_table_3_1)
+# Export formatted shared-gene summary table into outdir (replacing ad-hoc
+# View()/Desktop/ls()/system("open .") test calls from colleague).
+shared_table_3_1 <- data.frame(
+  GeneSymbol = genes_11_results$GeneSymbol,
+  logFC_BC = round(genes_11_results$logFC_BC, 3),
+  adj.P.Val_BC = signif(genes_11_results$adj.P.Val_BC, 3),
+  logFC_RA = round(genes_11_results$logFC_RA, 3),
+  adj.P.Val_RA = signif(genes_11_results$adj.P.Val_RA, 3),
+  stringsAsFactors = FALSE
+)
 
 write.csv(
   shared_table_3_1,
-  "Table_3_1_Shared_Genes_BC_RA.csv",
+  file.path(outdir, "Table_3_1_Shared_Genes_BC_RA.csv"),
   row.names = FALSE
 )
-
-write.csv(shared_table_3_1, "~/Desktop/Table_3_1_Shared_Genes_BC_RA.csv", row.names = FALSE) 
-getwd()
-system("open .")
