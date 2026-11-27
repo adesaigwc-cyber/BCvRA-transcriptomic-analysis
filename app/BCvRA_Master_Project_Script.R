@@ -31,9 +31,8 @@ suppressPackageStartupMessages({
   library(hgu133a.db); library(hgu133plus2.db); library(AnnotationDbi)
 })
 
-outdir <- "BCvRA_Results-5"
+outdir <- "BCvRA_Results"
 dir.create(outdir, showWarnings=FALSE)
-
 
 # =====================================================================
 # PART A. BREAST CANCER: GSE5462 (LETROZOLE)
