@@ -7,46 +7,96 @@
 # ===================================================================
 
 # ---- 0. Setup ---------------------------------------------------------
+# Raise download timeout so large annotation packages do not time out mid-transfer.
+options(timeout = max(1800, getOption("timeout")))
+options(install.packages.check.source = "no")
+
 # Install missing CRAN packages, if needed.
 cran_packages <- c("ggplot2", "pheatmap", "dplyr", "gridExtra", "ggrepel")
-missing_cran <- cran_packages[!vapply(cran_packages, requireNamespace, logical(1), quietly=TRUE)]
-if (length(missing_cran) > 0) install.packages(missing_cran)
-
-# Install missing Bioconductor packages, if needed.
-bioc_packages <- c("GEOquery", "limma", "hgu133a.db", "hgu133plus2.db",
-                   "AnnotationDbi", "org.Hs.eg.db", "clusterProfiler")
-missing_bioc <- bioc_packages[!vapply(bioc_packages, requireNamespace, logical(1), quietly=TRUE)]
-if (length(missing_bioc) > 0) {
-  if (!requireNamespace("BiocManager", quietly=TRUE)) install.packages("BiocManager")
-  BiocManager::install(missing_bioc, ask=FALSE, update=FALSE)
+missing_cran <- cran_packages[!vapply(cran_packages, requireNamespace, logical(1), quietly = TRUE)]
+if (length(missing_cran) > 0) {
+  install.packages(missing_cran, type = "binary")
 }
 
-# Explicit dependency checks/installations for the Figure 2 heatmap workflow.
-if (!requireNamespace("pheatmap", quietly=TRUE)) install.packages("pheatmap")
-if (!requireNamespace("gridExtra", quietly=TRUE)) install.packages("gridExtra")
+# Include GO.db explicitly since clusterProfiler depends on it.
+bioc_packages <- c(
+  "GEOquery", "limma", "hgu133a.db", "hgu133plus2.db",
+  "AnnotationDbi", "org.Hs.eg.db", "GO.db", "clusterProfiler"
+)
+missing_bioc <- bioc_packages[!vapply(bioc_packages, requireNamespace, logical(1), quietly = TRUE)]
+
+if (length(missing_bioc) > 0) {
+  if (!requireNamespace("BiocManager", quietly = TRUE)) {
+    install.packages("BiocManager", type = "binary")
+  }
+  
+  # Annotation .db packages ship as source archives on Bioconductor (no compiler needed).
+  annot_pkgs <- intersect(
+    c("org.Hs.eg.db", "GO.db", "hgu133a.db", "hgu133plus2.db"),
+    missing_bioc
+  )
+  other_bioc <- setdiff(missing_bioc, annot_pkgs)
+  
+  if (length(other_bioc) > 0) {
+    BiocManager::install(other_bioc, type = "binary", ask = FALSE, update = FALSE)
+  }
+  
+  for (pkg in annot_pkgs) {
+    if (!requireNamespace(pkg, quietly = TRUE)) {
+      BiocManager::install(pkg, ask = FALSE, update = FALSE)
+    }
+  }
+}
+
+# Verify all required packages installed before loading libraries.
+all_required <- c(cran_packages, bioc_packages)
+still_missing <- all_required[!vapply(all_required, requireNamespace, logical(1), quietly = TRUE)]
+if (length(still_missing) > 0) {
+  stop(
+    "Package installation incomplete. Missing: ",
+    paste(still_missing, collapse = ", "),
+    "\nRe-run the script to retry any timed-out annotation downloads."
+  )
+}
 
 suppressPackageStartupMessages({
-  library(GEOquery); library(limma); library(ggplot2); library(pheatmap)
-  library(dplyr); library(gridExtra); library(ggrepel)
-  library(hgu133a.db); library(hgu133plus2.db); library(AnnotationDbi)
+  library(GEOquery)
+  library(limma)
+  library(ggplot2)
+  library(pheatmap)
+  library(dplyr)
+  library(gridExtra)
+  library(ggrepel)
+  library(hgu133a.db)
+  library(hgu133plus2.db)
+  library(AnnotationDbi)
 })
 
+setwd("/Users/ronakdesai/Documents/dev/Aanya/BCvRA-transcriptomic-analysis")
 outdir <- "BCvRA_Results"
-dir.create(outdir, showWarnings=FALSE)
+message("Updated working directory: ", getwd())
+outdir <- file.path(getwd(), "results", "BCvRA_Results")
+dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
 
 # =====================================================================
 # PART A. BREAST CANCER: GSE5462 (LETROZOLE)
 # =====================================================================
 
 # A1. Retrieve GEO matrix and metadata
-bc_gset <- getGEO("GSE5462", GSEMatrix=TRUE)
+bc_gset <- getGEO("GSE5462", GSEMatrix = TRUE)
 bc_eset <- bc_gset[[1]]
-pdata <- pData(bc_eset)
-expr <- exprs(bc_eset)
+
+if (inherits(bc_eset, "RangedSummarizedExperiment")) {
+  pdata <- as.data.frame(SummarizedExperiment::colData(bc_eset))
+  expr <- as.matrix(SummarizedExperiment::assay(bc_eset, 1))
+} else {
+  pdata <- Biobase::pData(bc_eset)
+  expr <- Biobase::exprs(bc_eset)
+}
 
 # A2. Identify time point and patient from the sample metadata.
-pdata$time <- ifelse(grepl("pretreatment", pdata$title, ignore.case=TRUE), "Before", "After")
-pdata$time <- factor(pdata$time, levels=c("Before", "After"))
+pdata$time <- ifelse(grepl("pretreatment", pdata$title, ignore.case = TRUE), "Before", "After")
+pdata$time <- factor(pdata$time, levels = c("Before", "After"))
 pdata$patient <- sub("^([0-9]+)[AB].*$", "\\1", as.character(pdata$characteristics_ch1))
 pdata$patient <- factor(pdata$patient)
 stopifnot(all(c("Before", "After") %in% levels(pdata$time)))
@@ -54,7 +104,7 @@ print(table(pdata$patient, pdata$time))
 
 # Confirm one sample per time point for every patient.
 bc_pair_table <- table(pdata$patient, pdata$time)
-if (!all(bc_pair_table[,"Before"]==1 & bc_pair_table[,"After"]==1)) {
+if (!all(bc_pair_table[, "Before"] == 1 & bc_pair_table[, "After"] == 1)) {
   stop("BC pairing check failed: verify patient/time metadata.")
 }
 
@@ -62,19 +112,42 @@ if (!all(bc_pair_table[,"Before"]==1 & bc_pair_table[,"After"]==1)) {
 # Checked: GSE5462 values are raw-scale intensities (median ~91, max ~108,791),
 # so log2(expr + 1) followed by quantile normalization is appropriate.
 expr_log <- log2(expr + 1)
-expr_norm <- normalizeBetweenArrays(expr_log, method="quantile")
+expr_norm <- normalizeBetweenArrays(expr_log, method = "quantile")
 
 # A4. PCA
-bc_pca <- prcomp(t(expr_norm), scale.=FALSE)
+bc_pca <- prcomp(t(expr_norm), scale. = FALSE)
 bc_var <- 100 * bc_pca$sdev^2 / sum(bc_pca$sdev^2)
-bc_pca_data <- data.frame(PC1=bc_pca$x[,1], PC2=bc_pca$x[,2],
-                          Time=pdata$time, Patient=pdata$patient)
-bc_pca_plot <- ggplot(bc_pca_data, aes(PC1, PC2, color=Time)) +
-  geom_point(size=3) + theme_classic() +
-  labs(title="GSE5462: PCA of Expression", x=paste0("PC1 (",round(bc_var[1],2),"%)"),
-       y=paste0("PC2 (",round(bc_var[2],2),"%)"))
+bc_pca_data <- data.frame(
+  PC1 = bc_pca$x[, 1],
+  PC2 = bc_pca$x[, 2],
+  Time = pdata$time,
+  Patient = pdata$patient
+)
+bc_pca_plot <- ggplot(bc_pca_data, aes(PC1, PC2, color = Time)) +
+  geom_point(size = 3) +
+  theme_classic() +
+  labs(
+    title = "GSE5462: PCA of Expression",
+    x = paste0("PC1 (", round(bc_var[1], 2), "%)"),
+    y = paste0("PC2 (", round(bc_var[2], 2), "%)")
+  )
 print(bc_pca_plot)
-ggsave(file.path(outdir,"BC_GSE5462_PCA.png"),bc_pca_plot,width=8,height=6,dpi=300)
+
+if (requireNamespace("rstudioapi", quietly = TRUE) && rstudioapi::isAvailable()) {
+  script_dir <- dirname(rstudioapi::getSourceEditorContext()$path)
+  if (nzchar(script_dir)) {
+    setwd(script_dir)
+  }
+}
+
+ggsave(
+  filename = file.path(outdir, "BC_GSE5462_PCA.png"),
+  plot = bc_pca_plot,
+  width = 8,
+  height = 6,
+  dpi = 300,
+  create.dir = TRUE
+)
 
 # A5. Paired probe-level differential expression
 bc_design <- model.matrix(~time, data=pdata)
