@@ -8,8 +8,8 @@
 
 # ---- 0. Setup ---------------------------------------------------------
 # Result Dir
-#-- Update your project path here. use PWD from terminal.
-setwd("/Users/ronakdesai/Documents/dev/Aanya/BCvRA-transcriptomic-analysis")
+# -- Update your project path here. use PWD from terminal.
+setwd("/Users/aanyadesai/Documents/Dev/bcvra/BCvRA-transcriptomic-analysis")
 message("Updated working directory: ", getwd())
 outdir <- file.path(getwd(), "results", "BCvRA_Results")
 dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
